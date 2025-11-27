@@ -1,134 +1,129 @@
-import { App, Editor, MarkdownView, Modal, Notice, Plugin, PluginSettingTab, Setting } from 'obsidian';
+import { Plugin, WorkspaceLeaf, TFile } from 'obsidian';
+// 型警告を避けるため、getActiveViewOfTypeを安全に使うためにany型を使用します。
 
-// Remember to rename these classes and interfaces!
+// ターゲットとするプロパティ名とクラス名のベースを定数として定義
+const TARGET_PROPERTY = 'type';
+const CLASS_BASE_NAME = 'typify'; // 付与するクラスのベース名 (例: typify-hoge)
 
-interface MyPluginSettings {
-	mySetting: string;
-}
+export default class TypifyPlugin extends Plugin {
 
-const DEFAULT_SETTINGS: MyPluginSettings = {
-	mySetting: 'default'
-}
+    // プラグイン読み込み時に実行
+    async onload() {
+        console.log('Typify Plugin loaded. Dynamic class application enabled.');
 
-export default class MyPlugin extends Plugin {
-	settings: MyPluginSettings;
+        // ワークスペースのアクティブなリーフ（ノート）が切り替わるイベントを監視
+        this.registerEvent(
+            this.app.workspace.on('active-leaf-change', this.applyClassToActiveNote)
+        );
 
-	async onload() {
-		await this.loadSettings();
+        // ファイルのメタデータが変更されたイベントを監視 (リアルタイム更新のため)
+        this.registerEvent(
+            this.app.metadataCache.on('changed', this.applyClassToChangedNote)
+        );
 
-		// This creates an icon in the left ribbon.
-		const ribbonIconEl = this.addRibbonIcon('dice', 'Sample Plugin', (_evt: MouseEvent) => {
-			// Called when the user clicks the icon.
-			new Notice('This is a notice!');
-		});
-		// Perform additional things with the ribbon
-		ribbonIconEl.addClass('my-plugin-ribbon-class');
+        // プラグイン起動時、現在開いている全てのノートにクラスを適用する
+        this.app.workspace.getLeavesOfType('markdown').forEach(leaf => {
+            this.applyClassToNote(leaf);
+        });
+    }
 
-		// This adds a status bar item to the bottom of the app. Does not work on mobile apps.
-		const statusBarItemEl = this.addStatusBarItem();
-		statusBarItemEl.setText('Status Bar Text');
+    // プラグインが無効化されるときに実行
+    onunload() {
+        console.log('Typify Plugin unloaded');
+        
+        // 全てのビューから動的クラスを確実に削除してクリーンアップ
+        this.app.workspace.getLeavesOfType('markdown').forEach(leaf => {
+            this.removeAllDynamicClasses(leaf);
+        });
+    }
 
-		// This adds a simple command that can be triggered anywhere
-		this.addCommand({
-			id: 'open-sample-modal-simple',
-			name: 'Open sample modal (simple)',
-			callback: () => {
-				new SampleModal(this.app).open();
-			}
-		});
-		// This adds an editor command that can perform some operation on the current editor instance
-		this.addCommand({
-			id: 'sample-editor-command',
-			name: 'Sample editor command',
-			editorCallback: (editor: Editor, _view: MarkdownView) => {
-				console.log(editor.getSelection());
-				editor.replaceSelection('Sample Editor Command');
-			}
-		});
-		// This adds a complex command that can check whether the current state of the app allows execution of the command
-		this.addCommand({
-			id: 'open-sample-modal-complex',
-			name: 'Open sample modal (complex)',
-			checkCallback: (checking: boolean) => {
-				// Conditions to check
-				const markdownView = this.app.workspace.getActiveViewOfType(MarkdownView);
-				if (markdownView) {
-					// If checking is true, we're simply "checking" if the command can be run.
-					// If checking is false, then we want to actually perform the operation.
-					if (!checking) {
-						new SampleModal(this.app).open();
-					}
+    /**
+     * ファイルの変更時に実行されるハンドラ
+     * 変更されたファイルが現在開いているMarkdownビューに適用される
+     */
+    applyClassToChangedNote = (changedFile: TFile) => {
+        // 🌟 修正ポイント: 問題のgetActiveView()を使用せず、getLeavesOfType('markdown')で全て反復処理
+        
+        // 変更されたファイルと同じファイルを開いているMarkdownビューを全て探す
+        this.app.workspace.getLeavesOfType('markdown').forEach((leaf: WorkspaceLeaf) => {
+            
+            // leaf.view.file にアクセスするために any にキャスト（TFileの型定義を回避）
+            const leafFile = (leaf.view as any).file as TFile | undefined;
 
-					// This command will only show up in Command Palette when the check function returns true
-					return true;
-				}
-			}
-		});
+            // リーフにファイルが割り当てられており、それが今変更されたファイルと同じ場合
+            if (leafFile && leafFile === changedFile) {
+                // クラスの付与/削除ロジックを再実行
+                this.applyClassToNote(leaf);
+            }
+        });
+    }
 
-		// This adds a settings tab so the user can configure various aspects of the plugin
-		this.addSettingTab(new SampleSettingTab(this.app, this));
+    /**
+     * アクティブなリーフが変更されたときに実行されるハンドラ
+     */
+    applyClassToActiveNote = (leaf: WorkspaceLeaf | null) => {
+        if (leaf && leaf.view?.getViewType() === 'markdown') {
+            this.applyClassToNote(leaf);
+        }
+    };
 
-		// If the plugin hooks up any global DOM events (on parts of the app that doesn't belong to this plugin)
-		// Using this function will automatically remove the event listener when this plugin is disabled.
-		this.registerDomEvent(document, 'click', (evt: MouseEvent) => {
-			console.log('click', evt);
-		});
+    /**
+     * 指定されたリーフのプロパティをチェックし、動的にクラスを付与/削除を決定
+     */
+    applyClassToNote = (leaf: WorkspaceLeaf) => {
+        // TFileの型定義警告を回避するため、Viewからファイルを取得する際のany型キャストを維持
+        const file = (leaf.view as any).file as TFile | undefined;
+        const container = leaf.view.containerEl;
 
-		// When registering intervals, this function will automatically clear the interval when the plugin is disabled.
-		this.registerInterval(window.setInterval(() => console.log('setInterval'), 5 * 60 * 1000));
-	}
+        // 初期化: 既存の動的クラスをすべて削除
+        this.removeAllDynamicClasses(leaf);
 
-	onunload() {
+        // ファイルが存在しない、またはビューがMarkdownでない場合は終了
+        if (!file || leaf.view.getViewType() !== 'markdown') {
+            return;
+        }
 
-	}
+        const cache = this.app.metadataCache.getFileCache(file);
+        const properties = cache?.frontmatter;
+        
+        // 1. type プロパティの値を取得
+        const propertyValue = properties?.[TARGET_PROPERTY];
 
-	async loadSettings() {
-		this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
-	}
+        if (typeof propertyValue === 'string' && propertyValue.length > 0) {
+            // 2. 値をクリーンアップしてクラス名に変換
+            const safeValue = propertyValue.toLowerCase().replace(/[^a-z0-9]/g, '-');
+            const dynamicClass = `${CLASS_BASE_NAME}-${safeValue}`;
 
-	async saveSettings() {
-		await this.saveData(this.settings);
-	}
-}
+            // 3. 新しいクラスを付与
+            if (!container.hasClass(dynamicClass)) {
+                container.addClass(dynamicClass);
+                console.log(`Class ${dynamicClass} applied to: ${file.path}`);
+            }
+        }
+    };
 
-class SampleModal extends Modal {
-	constructor(app: App) {
-		super(app);
-	}
+    /**
+     * このプラグインが付与した全ての動的クラスを削除する
+     */
+    removeAllDynamicClasses = (leaf: WorkspaceLeaf) => {
+        const container = leaf.view?.containerEl;
+        if (!container) return;
 
-	onOpen() {
-		const {contentEl} = this;
-		contentEl.setText('Woah!');
-	}
+        // containerEl の全てのクラスをチェック
+        const classes = container.className.split(/\s+/);
+        
+        let removed = false;
+        
+        // CLASS_BASE_NAME ("typify-") で始まるクラスを探して削除
+        const classesToRemove = classes.filter(cls => cls.startsWith(`${CLASS_BASE_NAME}-`));
+        
+        classesToRemove.forEach(cls => {
+            container.removeClass(cls);
+            removed = true;
+        });
 
-	onClose() {
-		const {contentEl} = this;
-		contentEl.empty();
-	}
-}
-
-class SampleSettingTab extends PluginSettingTab {
-	plugin: MyPlugin;
-
-	constructor(app: App, plugin: MyPlugin) {
-		super(app, plugin);
-		this.plugin = plugin;
-	}
-
-	display(): void {
-		const {containerEl} = this;
-
-		containerEl.empty();
-
-		new Setting(containerEl)
-			.setName('Setting #1')
-			.setDesc('It\'s a secret')
-			.addText(text => text
-				.setPlaceholder('Enter your secret')
-				.setValue(this.plugin.settings.mySetting)
-				.onChange(async (value) => {
-					this.plugin.settings.mySetting = value;
-					await this.plugin.saveSettings();
-				}));
-	}
+        if (removed) {
+            console.log(`Dynamic classes removed.`);
+        }
+    };
 }
