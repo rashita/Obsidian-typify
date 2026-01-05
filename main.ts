@@ -4,6 +4,7 @@ import { Plugin, WorkspaceLeaf, TFile } from 'obsidian';
 // ターゲットとするプロパティ名とクラス名のベースを定数として定義
 const TARGET_PROPERTY = 'type';
 const CLASS_BASE_NAME = 'typify'; // 付与するクラスのベース名 (例: typify-hoge)
+const BG_TARGET_TYPES = ['monthly', 'reading-note', 'daily']; 
 
 export default class TypifyPlugin extends Plugin {
 
@@ -67,40 +68,84 @@ export default class TypifyPlugin extends Plugin {
         }
     };
 
-    /**
-     * 指定されたリーフのプロパティをチェックし、動的にクラスを付与/削除を決定
+     /**
+     * 指定されたリーフにクラスと背景画像を適用する
      */
     applyClassToNote = (leaf: WorkspaceLeaf) => {
-        // TFileの型定義警告を回避するため、Viewからファイルを取得する際のany型キャストを維持
         const file = (leaf.view as any).file as TFile | undefined;
         const container = leaf.view.containerEl;
+        const viewContent = container.querySelector('.view-content') as HTMLElement;
 
-        // 初期化: 既存の動的クラスをすべて削除
+        // 初期化
         this.removeAllDynamicClasses(leaf);
+        this.clearBackgroundImage(leaf);
 
-        // ファイルが存在しない、またはビューがMarkdownでない場合は終了
-        if (!file || leaf.view.getViewType() !== 'markdown') {
-            return;
-        }
+        if (!file || leaf.view.getViewType() !== 'markdown') return;
 
         const cache = this.app.metadataCache.getFileCache(file);
         const properties = cache?.frontmatter;
-        
-        // 1. type プロパティの値を取得
         const propertyValue = properties?.[TARGET_PROPERTY];
 
         if (typeof propertyValue === 'string' && propertyValue.length > 0) {
-            // 2. 値をクリーンアップしてクラス名に変換
-            const safeValue = propertyValue.toLowerCase().replace(/[^a-z0-9]/g, '-');
+            const lowerValue = propertyValue.toLowerCase();
+            const safeValue = lowerValue.replace(/[^a-z0-9]/g, '-');
             const dynamicClass = `${CLASS_BASE_NAME}-${safeValue}`;
-
-            // 3. 新しいクラスを付与
-            if (!container.hasClass(dynamicClass)) {
-                container.addClass(dynamicClass);
-                console.log(`Class ${dynamicClass} applied to: ${file.path}`);
+            container.addClass(dynamicClass);
+            
+            // 🌟 特定のタイプ（例: monthly）の場合に背景画像を設定
+            if (BG_TARGET_TYPES.includes(lowerValue)) {
+                this.applyEmbeddedImageAsBackground(file, viewContent);
             }
         }
     };
+
+     /**
+     * ノート内の最初のエンベッド画像を背景として適用する
+     */
+    applyEmbeddedImageAsBackground = (file: TFile, targetEl: HTMLElement) => {
+        if (!targetEl) return;
+
+        const cache = this.app.metadataCache.getFileCache(file);
+        if (!cache || !cache.embeds) return;
+
+        // ノート内のエンベッド（![[]]）から画像ファイルを探す
+        const firstImageEmbed = cache.embeds.find(embed => {
+            const ext = embed.link.split('.').pop()?.toLowerCase();
+            return ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'].includes(ext || '');
+        });
+
+        if (firstImageEmbed) {
+            // リンクから実際のTFileを取得
+            const imageFile = this.app.metadataCache.getFirstLinkpathDest(firstImageEmbed.link, file.path);
+            
+            if (imageFile instanceof TFile) {
+                // Obsidianの内部URLに変換
+                const resourcePath = this.app.vault.getResourcePath(imageFile);
+                
+                // スタイルを適用
+                targetEl.style.backgroundImage = `url("${resourcePath}")`;
+                targetEl.style.backgroundRepeat = 'no-repeat';
+                targetEl.style.backgroundPosition = 'left top';
+                targetEl.style.backgroundSize = '250px auto'; // または 'auto' などお好みで
+                
+                console.log(`Background image applied: ${imageFile.name}`);
+            }
+        }
+    };
+
+    /**
+     * 背景画像をクリアする
+     */
+    clearBackgroundImage = (leaf: WorkspaceLeaf) => {
+        const viewContent = leaf.view.containerEl.querySelector('.view-content') as HTMLElement;
+        if (viewContent) {
+            viewContent.style.backgroundImage = '';
+            viewContent.style.backgroundRepeat = '';
+            viewContent.style.backgroundPosition = '';
+            viewContent.style.backgroundSize = '';
+        }
+    };
+
 
     /**
      * このプラグインが付与した全ての動的クラスを削除する
